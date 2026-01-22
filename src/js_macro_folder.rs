@@ -3,7 +3,13 @@ use crate::builder::MessageBuilder;
 use crate::generate_id::generate_message_id;
 use crate::macro_utils::*;
 use crate::tokens::MsgToken;
+use swc_core::common::comments::Comment;
+use swc_core::common::comments::CommentKind;
+use swc_core::common::comments::Comments;
+use swc_core::common::Spanned;
 use swc_core::common::SyntaxContext;
+use swc_core::ecma::atoms::atom;
+use swc_core::plugin::proxies::PluginCommentsProxy;
 use swc_core::{
     common::DUMMY_SP,
     ecma::{
@@ -22,7 +28,11 @@ impl<'a> JsMacroFolder<'a> {
         JsMacroFolder { ctx }
     }
 
-    fn create_message_descriptor_from_tokens(&mut self, tokens: Vec<MsgToken>) -> Expr {
+    fn create_message_descriptor_from_tokens(
+        &mut self,
+        tokens: Vec<MsgToken>,
+        span: swc_core::common::Span,
+    ) -> Expr {
         let parsed = MessageBuilder::parse(tokens);
 
         let mut props: Vec<PropOrSpread> = vec![create_key_value_prop(
@@ -38,18 +48,29 @@ impl<'a> JsMacroFolder<'a> {
             props.push(create_key_value_prop("values", v))
         }
 
-        Expr::Object(ObjectLit {
-            span: DUMMY_SP,
-            props,
-        })
+        let expr = Expr::Object(ObjectLit { span, props });
+
+        if !self.ctx.options.strip_non_essential_fields {
+            PluginCommentsProxy.add_leading(
+                span.lo,
+                Comment {
+                    kind: CommentKind::Block,
+                    span: DUMMY_SP,
+                    text: atom!("i18n"),
+                },
+            );
+        }
+
+        expr
     }
 
     fn create_i18n_fn_call_from_tokens(
         &mut self,
         callee_obj: Option<Box<Expr>>,
         tokens: Vec<MsgToken>,
+        span: swc_core::common::Span,
     ) -> CallExpr {
-        let message_descriptor = Box::new(self.create_message_descriptor_from_tokens(tokens));
+        let message_descriptor = Box::new(self.create_message_descriptor_from_tokens(tokens, span));
 
         self.create_i18n_fn_call(callee_obj, vec![message_descriptor.as_arg()])
     }
@@ -140,6 +161,7 @@ impl Fold for JsMacroFolder<'_> {
                 return Expr::Call(self.create_i18n_fn_call_from_tokens(
                     callee,
                     self.ctx.tokenize_tpl(&tagged_tpl.tpl),
+                    tagged_tpl.span,
                 ));
             }
         }
@@ -149,7 +171,7 @@ impl Fold for JsMacroFolder<'_> {
             if let Expr::Ident(ident) = tagged_tpl.tag.as_ref() {
                 if self.ctx.is_define_message_ident(ident) {
                     let tokens = self.ctx.tokenize_tpl(&tagged_tpl.tpl);
-                    return self.create_message_descriptor_from_tokens(tokens);
+                    return self.create_message_descriptor_from_tokens(tokens, tagged_tpl.span);
                 }
             }
         }
@@ -185,7 +207,7 @@ impl Fold for JsMacroFolder<'_> {
 
         // plural / selectOrdinal / select
         if let Some(tokens) = self.ctx.try_tokenize_call_expr_as_choice_cmp(&expr) {
-            return self.create_i18n_fn_call_from_tokens(None, tokens);
+            return self.create_i18n_fn_call_from_tokens(None, tokens, expr.span());
         }
 
         expr.fold_children_with(self)

@@ -1,3 +1,4 @@
+mod comments;
 mod common;
 mod imports;
 mod js_define_message;

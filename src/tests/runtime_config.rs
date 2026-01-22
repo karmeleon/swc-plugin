@@ -8,7 +8,12 @@ macro_rules! to {
                 tsx: true,
                 ..Default::default()
             }),
-            |_| { swc_core::ecma::visit::fold_pass($crate::LinguiMacroFolder::new($options)) },
+            |tester| {
+                swc_core::ecma::visit::fold_pass($crate::tests::common::WithComments {
+                    inner: $crate::LinguiMacroFolder::new($options),
+                    comments: tester.comments.clone(),
+                })
+            },
             $name,
             $from,
             $to
